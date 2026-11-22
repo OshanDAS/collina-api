@@ -1,0 +1,30 @@
+# Binaries
+/bin/
+/collina
+*.exe
+*.test
+*.out
+coverage.*
+
+# Env & secrets — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+config/*.local.yaml
+config/secrets/
+
+# Runtime
+/logs/
+*.log
+/tmp/
+
+# Local docker volumes
+/.data/
+
+# IDE / OS
+.idea/
+.vscode/*
+!.vscode/launch.json
+.DS_Store

@@ -1,0 +1,236 @@
+# Collina API: Implementation Plan
+
+Status: **draft for review**. No code has been written yet.
+Sources: *Collina – Software Requirements Specification* (SRS) and *Collina – Technical Document* (TD), plus the architecture of `bff-devicehub-ordermanager` (structure only; no code, config, secrets or private libraries are reused).
+
+---
+
+## 1. Decisions taken
+
+| Topic | Decision | Differs from TD? |
+|---|---|---|
+| Repo | Standalone repo `collina-api` on GitHub (not created yet). Self-contained, so it can move into a monorepo later with `git subtree` plus a module rename | Yes (TD = monorepo) |
+| Architecture | Same layering as order manager: `cmd → internal/bootstrap → transport/http → usecases → repositories` | – |
+| API style | Spec-first. The OpenAPI file in `docs/` → `oapi-codegen` generates chi server interface, types and embedded spec; kin-openapi validates every request | – |
+| Shared lib | Rebuild the needed parts of `grow-common-go-util` **in-repo** under `pkg/` with the same call style (`response.ProcessResponse`, `error_handler.NewNotFoundError`, `logger.From(ctx)` …) | – |
+| Database | **MySQL 8.4 through upper/db v4 (mysql adapter)**, same as the reference, with `domain/` structs and one repository per table under `repositories/mysql/` | Yes (TD = PostgreSQL + sqlc + pgx) |
+| IDs | **UUID primary key only** (`id CHAR(36) DEFAULT (UUID())`), used in URLs and responses | – |
+| Admin auth | **Server-side sessions** in an HttpOnly `__Host-` cookie, plugged into the OpenAPI `AuthenticationFunc` hook (cookie security scheme instead of JWT) | – |
+| Response format | **Order-manager envelope** `{ data, code, message, resourceId, requestId }` | Yes, so the frontend devs must be told |
+| Binaries | One `cmd/main.go` with subcommands: `api`, `worker`, `seed <task>`. One Docker image | Yes (TD = 3 cmd dirs) |
+| Config | `config/*.yaml` with **non-secret defaults only**; every key can be overridden by env; secrets come only from env; `.env.example` lists all of them | – |
+| Team APIs | **Launch minimum**: auth plus invite-accept only; staff are created by CLI (`seed invite`). Members/invites/roles routes come later | – |
+| SEO / redirects admin | **Later**. Launch has the `redirects` table, the migration import and the public lookup route only | – |
+
+---
+
+## 2. Repository structure
+
+```
+collina-api/
+├─ cmd/
+│  └─ main.go                      # parses subcommand → internal.Run(os.Args)
+├─ internal/
+│  ├─ bootstrap.go                 # RunAPI(), RunWorker(), RunSeed(); shared init (config, logger, db, redis, repos)
+│  ├─ model.go
+│  └─ seed/                        # superadmin, invite, maintenance on|off, demo data
+├─ config/
+│  ├─ applicationConfig.go         # typed ApplicationConfig + Load (yaml → env override → validate)
+│  ├─ app.yaml                     # service name, port, mode, version, timezone, base URLs, CORS origin
+│  ├─ database.yaml                # host, port, db, pool sizes (no password)
+│  ├─ redis.yaml
+│  ├─ logger.yaml
+│  ├─ mail.yaml                    # provider (resend|smtp), sender name/address (no API key)
+│  ├─ storage.yaml                 # R2/MinIO endpoint, bucket, CDN base URL (no keys)
+│  └─ security.yaml                # cookie name, session TTLs, rate limits, token TTLs
+├─ pkg/                            # in-repo replacement for grow-common-go-util
+│  ├─ config/                      # YAML loader + env override
+│  ├─ logger/                      # slog wrapper: Base(), From(ctx), With(ctx,l), SetString/SetError…
+│  ├─ request/                     # ReadRequestJSONBody, request-id context
+│  ├─ response/                    # Response struct, ProcessResponse, HandleError, timing
+│  ├─ error_handler/               # typed errors → HTTP status (400/401/403/404/409/422/429/500)
+│  ├─ codes/                       # response code constants
+│  ├─ database/                    # upper/db mysql session Init/Close (UTC session time zone)
+│  ├─ cache/                       # Redis client + helpers (rate limit, cache get/set/del by prefix)
+│  ├─ session/                     # session context Put/Get (replaces jwt.GetJWTToken)
+│  ├─ monitoring/                  # StartTracking/EndTracking (slog timings; Sentry hook later)
+│  ├─ apptime/                     # UTC storage, Asia/Colombo display helpers
+│  ├─ password/                    # Argon2id hash/verify + strength rules (FR-AUTH-05)
+│  ├─ token/                       # 32-byte random tokens + SHA-256 hashing
+│  ├─ mailer/                      # Resend API client; SMTP (Mailpit) for local
+│  ├─ storage/                     # S3-compatible client (R2 prod, MinIO local)
+│  ├─ queue/                       # asynq client/server wrapper
+│  ├─ imaging/                     # govips: WebP variants 320/640/1024/1600
+│  ├─ sanitize/                    # bluemonday policy for rich text
+│  └─ turnstile/                   # Cloudflare Turnstile verify
+├─ constant/
+│  ├─ constant.go                  # CommonResponse, SearchResult, statuses, page defaults
+│  └─ permission.go                # permission constants + role→permission map (= SRS table)
+├─ common/                         # helpers.go, pointer.go, types.go
+├─ keys/context.go                 # typed context keys
+├─ docs/
+│  ├─ collina-api-openapi-spec-V1.0.0.yaml   # single source of truth; also generates TS types for both frontends
+│  └─ IMPLEMENTATION_PLAN.md
+├─ transport/http/
+│  ├─ endpoint/                    # GENERATED: request-response-gen.go, chi-server-endpoint-gen.go, swagger-spec-gen.go
+│  ├─ http-router.go               # chi router, middleware chain, HandlerFromMux
+│  ├─ http-route-helper.go         # allowUnknownFields / bypass lists (as in reference)
+│  ├─ validation-middleware.go     # OpenAPI validation + request context/logger
+│  ├─ session-authenticator.go     # cookie security scheme → load session → put member in ctx
+│  ├─ permission-middleware.go     # reads `x-permission` on the matched operation → 403
+│  ├─ security-middleware.go       # CSRF header check, security headers, rate limits
+│  ├─ http-transport-interface.go  # HttpTransport, Health, populateResponse
+│  ├─ auth-http-transport-interface.go
+│  ├─ product-http-transport-interface.go
+│  ├─ category-http-transport-interface.go
+│  ├─ brand-http-transport-interface.go
+│  ├─ badge-http-transport-interface.go
+│  ├─ image-http-transport-interface.go
+│  ├─ enquiry-http-transport-interface.go
+│  ├─ setting-http-transport-interface.go
+│  └─ public-http-transport-interface.go
+├─ usecases/
+│  ├─ common.go
+│  ├─ auth-usecase.go  product-usecase.go  category-usecase.go  brand-usecase.go
+│  ├─ badge-usecase.go image-usecase.go   enquiry-usecase.go   setting-usecase.go
+│  ├─ public-catalog-usecase.go  public-enquiry-usecase.go  revalidate-usecase.go
+│  └─ tob/                         # DTOs per module (auth.go, product.go, enquiry.go …)
+├─ repositories/
+│  ├─ bindings.go                  # DataRepository (global, as in reference)
+│  ├─ domain/                      # one struct per table, CollectionName()
+│  └─ mysql/                       # one repository per table; FindOne/FindAll/FindCount/Create/UpdateOne/DeleteOne + getSession(tx)
+├─ jobs/                           # asynq task types + handlers (email, image, revalidate)
+├─ templates/email/                # html/template + plain-text versions
+├─ db/migrations/                  # golang-migrate SQL (up/down)
+├─ tools/migrate-wp/               # WordPress export → import (FR-MIG-01..06), run as `seed import-wp`
+├─ generate-code.sh                # pinned oapi-codegen; no per-developer paths
+├─ Dockerfile                      # multi-stage, distroless, libvips
+├─ docker-compose.yaml             # local: postgres, redis, minio, mailpit (+ api, worker)
+├─ .env.example  .gitignore  README.md  CLAUDE.md
+├─ release-note/
+└─ .github/workflows/ci.yaml       # gofmt, go vet, staticcheck, tests, docker build
+```
+
+### Request flow (same as reference)
+```
+chi router
+ → middleware.RequestID → CORS (admin origin only, credentials) → security headers
+ → OapiRequestValidator (finds route, validates body/params, runs AuthenticationFunc for `session` scheme)
+ → permission check (x-permission on the operation vs. member role)
+ → CSRF header check on state-changing admin requests
+ → HttpTransport.<Operation>  (monitoring.StartTracking, read body, call usecase)
+ → Usecase (business rules, repositories.DataRepository.*, queue jobs, cache invalidation)
+ → response.ProcessResponse / response.HandleError
+```
+
+### OpenAPI conventions
+- Security schemes: `session` (apiKey, in: cookie). Public operations use `security: []`.
+- Each admin operation declares `x-permission: products.edit` (etc.). The middleware enforces it, so the permission table lives next to the route definition.
+- Routes are mounted at `/v1/public/...` and `/v1/admin/...` (TD §5).
+- JSON is camelCase (as in reference).
+
+### Response envelope (frontends must be told)
+```jsonc
+// success
+{ "data": {...}, "code": "OK", "message": "OK", "resourceId": "uuid|''", "requestId": "..." }
+// list
+{ "data": { "result": [...], "total": 123, "page": 1, "perPage": 20 }, "code": "OK", ... }
+// error
+{ "data": {}, "code": "VALIDATION_FAILED", "message": "...", "requestId": "...", "fields": { "email": "invalid" } }
+```
+Schema errors → 400 (validator). Business validation → 422 with `fields`. Auth → 401, role → 403, rate limit → 429.
+
+---
+
+## 3. Database (Launch tables only)
+
+MySQL 8.4, InnoDB, `utf8mb4` / `utf8mb4_0900_ai_ci` (case-insensitive, so emails and slugs compare without `citext`). All tables use `id CHAR(36) PK DEFAULT (UUID())` and `created_at`/`updated_at DATETIME(3)` stored in UTC (the connection forces `time_zone='+00:00'`). Names are snake_case and plural.
+
+| Migration | Tables |
+|---|---|
+| 0001_access | `members`, `sessions`, `auth_tokens` |
+| 0002_media | `images` |
+| 0003_catalogue | `categories`, `brands`, `badges`, `products` (+ `FULLTEXT(name, sku, short_description)`), `product_categories`, `product_badges`, `product_specs`, `product_pack_options`, `product_images`, `product_relations` |
+| 0004_enquiries | `enquiries` (`number BIGINT AUTO_INCREMENT UNIQUE`, table `AUTO_INCREMENT=1001`), `enquiry_items`, `enquiry_events` |
+| 0005_site | `settings` (key / `JSON` value), `redirects` |
+
+Postgres → MySQL substitutions: JSONB → `JSON`; `tsvector` + GIN → `FULLTEXT` index with `MATCH … AGAINST` in boolean mode, plus a `LIKE` fallback on SKU; sequence → `AUTO_INCREMENT` on `enquiries.number` (the UUID stays the PK); enums → `VARCHAR` with `CHECK` constraints, mirrored in `constant/`. golang-migrate runs with the `mysql` driver.
+
+Additions to the TD model:
+- `products.updated_by` is needed for "last edited by" (FR-CAT-15).
+- `members.failed_logins` is not needed because lockout lives in Redis.
+- Category page sections (grades, applications, why-this-product, packaging, FAQ) live in `categories.page_content` JSON. See open question Q3.
+
+Redis keys: sessions are **not** in Redis (MySQL `sessions` table per TD); Redis holds rate limits, login lockout, public API cache (5 min, prefix-invalidated on admin writes), the `maintenance` flag and the asynq queues.
+
+---
+
+## 4. Launch API surface
+
+### Public (`/v1/public`, no auth, cached)
+`GET settings` · `GET categories` · `GET categories/{slug}` · `GET products` (q, category, brand, type, dietary, packaging, sort, page) · `GET products/{slug}` · `GET brands` · `GET badges` · `POST enquiries` · `POST contact` · `GET redirects/{path}` · `GET status`
+
+### Admin (`/v1/admin`, session + permission)
+| Area | Routes | Permission |
+|---|---|---|
+| Auth | `POST auth/login`, `POST auth/logout`, `GET auth/me`, `POST auth/forgot`, `POST auth/reset`, `GET auth/token/{token}`, `GET/POST auth/invite/{token}` | public / any member |
+| Products | `GET/POST products`, `GET/PATCH/DELETE products/{id}`, `POST products/{id}/duplicate`, `POST products/{id}/archive`, `POST products/bulk` | products.view / products.edit |
+| Images | `POST images` (multipart), `PATCH/DELETE images/{id}` | products.edit |
+| Categories | `GET/POST categories`, `PATCH/DELETE categories/{id}` | catalogue.* |
+| Brands / Badges | `GET/POST brands|badges`, `PATCH/DELETE brands|badges/{id}` | catalogue.* |
+| Enquiries | `GET enquiries`, `GET/PATCH enquiries/{id}`, `POST enquiries/{id}/reply`, `POST enquiries/bulk`, `GET enquiries/export.csv` | enquiries.view / .edit / .delete |
+| Settings | `GET settings`, `PATCH settings/{group}` | settings.edit |
+
+### CLI (`collina seed …`)
+`superadmin` (env `SEED_ADMIN_*`, once only) · `invite --name --email --role` (sends invitation; replaces the Team screens at launch) · `maintenance on|off [--until --message]` · `demo` (local seed data) · `import-wp` (migration).
+
+### Worker tasks (asynq, retry 5× with backoff)
+`email:send` (invitation, reset, enquiry alert, acknowledgement, reply) · `image:process` (WebP variants → R2, update `images.variants`) · `site:revalidate` (signed call to Next.js for changed paths/tags).
+
+### Not in Launch (designed for, not built)
+Team management routes, dashboard, content/pages, media library, SEO and redirects admin, maintenance admin, activity log, enquiry notes/assignment/deal/source tracking, CSV product import/export, revisions.
+
+---
+
+## 5. Cross-cutting rules
+
+- **Auth:** Argon2id, session token in `__Host-` cookie (HttpOnly, Secure, SameSite=Lax), only the SHA-256 is stored. TTL is 12 h, or 30 days with Remember me, sliding. Logout or reset deletes sessions. A suspended member is rejected on the next request.
+- **Lockout:** 5 failed logins per email → 15 min block (Redis); there's a per-IP counter too.
+- **Tokens:** invite 72 h, reset 1 h, single use. Resend invalidates the previous token.
+- **Last SuperAdmin** can never be removed or demoted; only a SuperAdmin grants SuperAdmin.
+- **Public forms:** Turnstile verify → rate limit 5/IP/10 min → validate → one transaction (enquiry + items + `received` event) → queue alert and acknowledgement.
+- **Rich text** is sanitised with bluemonday on write.
+- **Uploads:** content-sniffed JPG/PNG/WebP, ≤ 5 MB.
+- **Cache:** every admin write clears matching Redis prefixes and queues `site:revalidate`.
+- **Errors:** every response carries `X-Request-ID`; 5xx never leaks internals.
+- **Wording:** "Enquiry" everywhere, never "quote"; UK English in user-facing text.
+- **Tests:** every route gets success, validation-failure and permission-denied tests (TD §12), run against MySQL/Redis from docker-compose.
+
+---
+
+## 6. Build order
+
+Today is 22 Nov. The demo is 1 Dec and go-live is 31 Dec.
+
+| # | Milestone | Contents | Target |
+|---|---|---|---|
+| M1 | Foundation | repo, `pkg/*`, config, bootstrap with subcommands, docker-compose (MySQL 8.4, Redis, MinIO, Mailpit), migrations 0001–0005, OpenAPI skeleton + codegen, health route, CI | 23–24 Nov |
+| M2 | Access | sessions, login/logout/me, lockout, forgot/reset, invite accept, token check, `seed superadmin` / `seed invite`, permission middleware, worker + email templates | 25–26 Nov |
+| M3 | Catalogue admin | categories, brands, badges, image pipeline, products CRUD/bulk/duplicate/archive | 27–29 Nov |
+| M4 | Public + enquiry submit | all `/public` routes, Redis cache, Turnstile, enquiry/contact POST, alert + acknowledgement emails | 29–30 Nov → **demo 1 Dec** |
+| M5 | Enquiries admin + settings | list/detail/status/bulk/reply/timeline/CSV/overdue, settings groups, revalidation | 1–7 Dec |
+| M6 | Migration | `import-wp`, category mapping, redirects import, maintenance CLI | 8–14 Dec |
+| M7 | Hardening | test coverage, security headers, rate limits review, backup/restore scripts, staging | 15–21 Dec |
+
+The timeline is tight. M1–M4 before the demo is achievable only if the frontends work against the spec in parallel, so **the OpenAPI spec for M2–M4 should be written first, in M1**, and shared.
+
+---
+
+## 7. Open questions
+
+1. ~~GitHub org/user~~ Resolved: module path is `github.com/OshanDAS/collina-api`.
+2. **Response envelope.** Who tells the frontend devs that we use the order-manager envelope rather than the TD shape? Any frontend already built against the TD shape will break.
+3. **Category page content** (grades, applications, FAQ, packaging): is `categories.page_content` JSONB editable in the admin category editor at launch? FR-CAT-41 only lists eyebrow/title/subtitle/intro plus section toggles.
+4. **Email provider:** Resend or Amazon SES? (The plan assumes Resend.)
+5. **OpenAPI format:** YAML (TD) or JSON (reference)? The plan assumes YAML.
+6. **Pinned tools:** use oapi-codegen v2.3.0 + kin-openapi v0.125.0 as in the reference, or the latest versions?
