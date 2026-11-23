@@ -1,0 +1,5 @@
+# URLs and HTTP settings for this service.
+public_site_url: http://localhost:3000   # Next.js public website
+admin_url: http://localhost:5173         # React admin panel (only origin allowed by CORS with cookies)
+cors_allowed_origins: []                 # extra origins, e.g. ["http://127.0.0.1:5173"]
+expose_spec: true                        # GET /openapi.json for Postman/Bruno import (forced off in production)

@@ -23,6 +23,9 @@ config/secrets/
 # Local docker volumes
 /.data/
 
+# Personal learning notes — local only, never commit
+/notes/
+
 # IDE / OS
 .idea/
 .vscode/*

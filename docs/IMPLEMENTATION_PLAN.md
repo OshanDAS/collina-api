@@ -14,6 +14,8 @@ Sources: *Collina – Software Requirements Specification* (SRS) and *Collina �
 | API style | Spec-first. The OpenAPI file in `docs/` → `oapi-codegen` generates chi server interface, types and embedded spec; kin-openapi validates every request | – |
 | Shared lib | Rebuild the needed parts of `grow-common-go-util` **in-repo** under `pkg/` with the same call style (`response.ProcessResponse`, `error_handler.NewNotFoundError`, `logger.From(ctx)` …) | – |
 | Database | **MySQL 8.4 through upper/db v4 (mysql adapter)**, same as the reference, with `domain/` structs and one repository per table under `repositories/mysql/` | Yes (TD = PostgreSQL + sqlc + pgx) |
+| Foreign keys | **No FK constraints.** Relationships are plain `*_id` columns (indexed where queried); usecases check references and do cascade / set-null / restrict inside transactions | Yes (TD implies FKs) |
+| Scope | **Launch (phase 1) only.** Later-phase features are not started | – |
 | IDs | **UUID primary key only** (`id CHAR(36) DEFAULT (UUID())`), used in URLs and responses | – |
 | Admin auth | **Server-side sessions** in an HttpOnly `__Host-` cookie, plugged into the OpenAPI `AuthenticationFunc` hook (cookie security scheme instead of JWT) | – |
 | Response format | **Order-manager envelope** `{ data, code, message, resourceId, requestId }` | Yes, so the frontend devs must be told |
@@ -21,6 +23,7 @@ Sources: *Collina – Software Requirements Specification* (SRS) and *Collina �
 | Config | `config/*.yaml` with **non-secret defaults only**; every key can be overridden by env; secrets come only from env; `.env.example` lists all of them | – |
 | Team APIs | **Launch minimum**: auth plus invite-accept only; staff are created by CLI (`seed invite`). Members/invites/roles routes come later | – |
 | SEO / redirects admin | **Later**. Launch has the `redirects` table, the migration import and the public lookup route only | – |
+| Local dev | **No Docker for now**: `go run ./cmd/main.go` against local MySQL and Redis (Homebrew); manual testing with Bruno/Postman. Dockerfile and compose come before staging | – |
 
 ---
 
@@ -69,7 +72,7 @@ collina-api/
 ├─ common/                         # helpers.go, pointer.go, types.go
 ├─ keys/context.go                 # typed context keys
 ├─ docs/
-│  ├─ collina-api-openapi-spec-V1.0.0.yaml   # single source of truth; also generates TS types for both frontends
+│  ├─ collina-api-openapi-spec-V1.0.0.json   # single source of truth; also generates TS types for both frontends
 │  └─ IMPLEMENTATION_PLAN.md
 ├─ transport/http/
 │  ├─ endpoint/                    # GENERATED: request-response-gen.go, chi-server-endpoint-gen.go, swagger-spec-gen.go
@@ -208,6 +211,31 @@ Team management routes, dashboard, content/pages, media library, SEO and redirec
 
 ---
 
+## 5a. Sample data first, real data later
+
+Decision (22 Nov): build and demo every feature against a **complete sample dataset**; the client's real catalogue is loaded later (M6) through the **same loader**.
+
+- **Format:** JSON fixtures in `internal/seed/fixtures/` (categories.json, brands.json, badges.json, products.json, members.json, enquiries.json, settings.json, redirects.json). `collina seed demo` loads them idempotently (upsert by slug/email). It refuses to run when `mode=production`.
+- **Real data later:** the WordPress export / client spreadsheet is converted into the same fixture format and loaded by the same code (`collina seed import --dir <path>`), so migration doesn't need a second loader.
+- **Images:** generated placeholder images go through the real upload pipeline (R2/MinIO + WebP variants), so the image path is tested end to end.
+
+Sample set, sized so every feature and filter has something to show:
+
+| Entity | Sample content | Exercises |
+|---|---|---|
+| Categories | The 6 SRS categories, each with 2–4 subcategories (e.g. Ceylon Tea → Black / Green / Herbal & Wellness / Gift Packs), hero + card images, and full `page_content` (eyebrow, intro, grades/range cards, applications, why-this-product, packaging & supply, FAQ) | category tree, mega-menu and Home toggles, sort order, category template sections |
+| Brands | CinnaCollina, King Thambili, Coko Smiles, Melico, Yenaila, Collina, with logo placeholder, accent colour and sort order | brands row, brand filter, product counts |
+| Badges | Certifications: USDA Organic, EU Organic, HACCP, ISO 22000 · Dietary: Vegan, Gluten-free, Non-GMO · Quality: Hand-picked, Single origin, No added sugar | badge groups, "show on cards", dietary filter, usage counts |
+| Products | ~30 products using names from the current sites (Uva Tea, BOP, Ceylon Cinnamon Elixir, Coco Smiles, Pure King Coconut, Organic Coconut Milk…). They cover all types (Organic/Conventional/Both); all availability values; published/draft/archived; featured; hidden; multi-category; specs; 1–4 pack options with MOQ and one default; 1–4 images; related products; WhatsApp overrides; and at least 1 Food Ingredients product | listing filters, sort, search, pagination, product detail, bulk/row actions |
+| Members | One per role: SuperAdmin (via `seed superadmin`), Admin, Editor, Sales, plus one pending invite and one expired token. Dev-only passwords live in `.env.example`, never in fixtures | login, permissions per role, invite accept, link expired |
+| Enquiries | ~20: every status, unread/read, overdue (> 24 h, no reply), multi-product with pack + quantity, sample requests, several countries, 3–4 "General" contact messages, timeline events | enquiry list tabs/filters/search, overdue flag, detail, CSV export |
+| Settings | Every group filled (company, branding, website + Home stats, enquiry form options, notifications, contact & social, WhatsApp) | public settings, footer, enquiry form options |
+| Redirects | 10–15 entries using the real old URL patterns (`/product/<slug>/`, `/product-category/tea/regional-tea/`, `/fruit-juice/`, `/ceylon-cinnamon-organic-and-conventional/`) | redirect lookup + 301 |
+
+Findings from the current sites (22 Nov crawl) that shape the real migration later: cinnacollina.com has 16 products and cielaan.com has 90 (≈85 tea). The tea subcategories overlap heavily and there are many duplicate tea products. Cinnamon and Food Ingredients have no products, only pages. No product has a SKU, pack options or specifications, so the client must supply them.
+
+---
+
 ## 6. Build order
 
 Today is 22 Nov. The demo is 1 Dec and go-live is 31 Dec.
@@ -219,7 +247,7 @@ Today is 22 Nov. The demo is 1 Dec and go-live is 31 Dec.
 | M3 | Catalogue admin | categories, brands, badges, image pipeline, products CRUD/bulk/duplicate/archive | 27–29 Nov |
 | M4 | Public + enquiry submit | all `/public` routes, Redis cache, Turnstile, enquiry/contact POST, alert + acknowledgement emails | 29–30 Nov → **demo 1 Dec** |
 | M5 | Enquiries admin + settings | list/detail/status/bulk/reply/timeline/CSV/overdue, settings groups, revalidation | 1–7 Dec |
-| M6 | Migration | `import-wp`, category mapping, redirects import, maintenance CLI | 8–14 Dec |
+| M6 | Real data | convert WordPress export + client data into fixtures → `seed import`, category mapping, full redirect list, maintenance CLI | 8–14 Dec |
 | M7 | Hardening | test coverage, security headers, rate limits review, backup/restore scripts, staging | 15–21 Dec |
 
 The timeline is tight. M1–M4 before the demo is achievable only if the frontends work against the spec in parallel, so **the OpenAPI spec for M2–M4 should be written first, in M1**, and shared.
@@ -229,8 +257,8 @@ The timeline is tight. M1–M4 before the demo is achievable only if the fronten
 ## 7. Open questions
 
 1. ~~GitHub org/user~~ Resolved: module path is `github.com/OshanDAS/collina-api`.
-2. **Response envelope.** Who tells the frontend devs that we use the order-manager envelope rather than the TD shape? Any frontend already built against the TD shape will break.
-3. **Category page content** (grades, applications, FAQ, packaging): is `categories.page_content` JSONB editable in the admin category editor at launch? FR-CAT-41 only lists eyebrow/title/subtitle/intro plus section toggles.
-4. **Email provider:** Resend or Amazon SES? (The plan assumes Resend.)
-5. **OpenAPI format:** YAML (TD) or JSON (reference)? The plan assumes YAML.
-6. **Pinned tools:** use oapi-codegen v2.3.0 + kin-openapi v0.125.0 as in the reference, or the latest versions?
+2. ~~Response envelope~~ Resolved: Oshan tells the frontend devs; the README documents the envelope (the spec does not).
+3. ~~Category page content~~ Resolved: stored in `categories.page_content` JSON, filled by the sample fixtures now and by real content later. Whether the admin can edit the richer sections at launch is still a client/Eran question; the backend supports it either way.
+4. ~~Email provider~~ Resolved: Resend (Mailpit locally).
+5. ~~OpenAPI format~~ Resolved: JSON, as in the reference.
+6. ~~Pinned tools~~ Resolved: latest stable oapi-codegen v2 and kin-openapi, pinned in `go.mod` / `generate-code.sh` once chosen (verify the pair builds together in M1).

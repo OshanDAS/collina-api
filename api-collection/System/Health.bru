@@ -1,0 +1,21 @@
+meta {
+  name: Health
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/health
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body.data.checks.database: eq up
+  res.body.data.checks.redis: eq up
+}
+
+docs {
+  Returns 200 when MySQL and Redis are reachable, 503 otherwise.
+}

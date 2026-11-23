@@ -1,0 +1,10 @@
+DROP TABLE IF EXISTS product_relations;
+DROP TABLE IF EXISTS product_images;
+DROP TABLE IF EXISTS product_pack_options;
+DROP TABLE IF EXISTS product_specs;
+DROP TABLE IF EXISTS product_badges;
+DROP TABLE IF EXISTS product_categories;
+DROP TABLE IF EXISTS products;
+DROP TABLE IF EXISTS badges;
+DROP TABLE IF EXISTS brands;
+DROP TABLE IF EXISTS categories;

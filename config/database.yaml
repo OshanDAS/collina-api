@@ -1,0 +1,8 @@
+# MySQL connection. The password is NEVER set here: use COLLINA_DB_PASSWORD (env or .env).
+host: 127.0.0.1
+port: 3306
+database: collina
+user: collina
+max_idle_connections: 5
+max_open_connections: 20
+conn_max_lifetime: 30m

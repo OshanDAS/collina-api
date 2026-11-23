@@ -1,0 +1,2 @@
+level: info   # debug | info | warn | error
+format: text  # text (readable locally) | json (staging/production)

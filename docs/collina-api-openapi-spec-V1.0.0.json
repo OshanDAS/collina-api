@@ -1,0 +1,108 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Collina API",
+    "version": "1.0.0",
+    "description": "Backend for the Collina public website and admin panel. Public routes live under /v1/public (no auth), admin routes under /v1/admin (session cookie + role permission). Every admin operation declares the permission it needs in `x-permission`."
+  },
+  "servers": [
+    { "url": "http://localhost:8080", "description": "Local" }
+  ],
+  "tags": [
+    { "name": "System", "description": "Health and service status" }
+  ],
+  "security": [
+    { "session": [] }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": ["System"],
+        "operationId": "GetHealth",
+        "summary": "Service health",
+        "description": "Reports whether the API, MySQL and Redis are reachable. Returns 200 when everything is up and 503 when a dependency is down. Used by uptime monitoring.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "All dependencies are up",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HealthResponse" } } }
+          },
+          "503": {
+            "description": "At least one dependency is down",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HealthResponse" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-collina_session",
+        "description": "Opaque session token set by POST /v1/admin/auth/login. HttpOnly, Secure, SameSite=Lax."
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "description": "Envelope returned for every error.",
+        "required": ["data", "code", "message", "requestId"],
+        "properties": {
+          "data": { "type": "object" },
+          "code": { "type": "string", "example": "VALIDATION_FAILED" },
+          "message": { "type": "string", "example": "Please check the highlighted fields" },
+          "requestId": { "type": "string" },
+          "fields": {
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "description": "Per-field validation messages (422 only)",
+            "example": { "email": "Enter a valid email address" }
+          },
+          "debug": { "type": "object", "description": "Internal detail; only in non-production debug mode" }
+        }
+      },
+      "ExecutionStatusResult": {
+        "type": "object",
+        "required": ["result"],
+        "properties": {
+          "result": { "type": "boolean" }
+        }
+      },
+      "DependencyStatus": {
+        "type": "string",
+        "enum": ["up", "down"]
+      },
+      "HealthResult": {
+        "type": "object",
+        "required": ["status", "service", "version", "mode", "time", "checks"],
+        "properties": {
+          "status": { "type": "string", "enum": ["ok", "degraded"] },
+          "service": { "type": "string", "example": "collina-api" },
+          "version": { "type": "string", "example": "1.0.0" },
+          "mode": { "type": "string", "example": "local" },
+          "time": { "type": "string", "format": "date-time" },
+          "checks": {
+            "type": "object",
+            "required": ["database", "redis"],
+            "properties": {
+              "database": { "$ref": "#/components/schemas/DependencyStatus" },
+              "redis": { "$ref": "#/components/schemas/DependencyStatus" }
+            }
+          }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "required": ["data", "code", "message", "requestId"],
+        "properties": {
+          "data": { "$ref": "#/components/schemas/HealthResult" },
+          "code": { "type": "string", "example": "OK" },
+          "message": { "type": "string", "example": "I'm healthy" },
+          "requestId": { "type": "string" }
+        }
+      }
+    }
+  }
+}

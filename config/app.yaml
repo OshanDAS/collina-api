@@ -1,0 +1,6 @@
+# Core service settings. Non-secret defaults only; override with env vars (see .env.example).
+service_name: collina-api
+port: 8080
+mode: local            # local | staging | production
+version: 1.0.0
+timezone: Asia/Colombo # display time zone; all data is stored in UTC
