@@ -1,0 +1,11 @@
+Hello {{.Name}},
+
+{{if .InvitedBy}}{{.InvitedBy}} has invited you{{else}}You've been invited{{end}} to join the Collina admin panel as {{.Role}}.
+
+Accept the invitation to choose your password and sign in:
+{{.Link}}
+
+This invitation expires on {{.ExpiresAt}}.
+
+If you weren't expecting this email, you can ignore it.
+— Collina

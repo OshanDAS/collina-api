@@ -35,6 +35,7 @@ func NewRouter() (http.Handler, error) {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(requestContext)
+	r.Use(clientIP)
 	r.Use(recoverer)
 	r.Use(accessLog)
 	r.Use(securityHeaders)
@@ -54,6 +55,7 @@ func NewRouter() (http.Handler, error) {
 
 	// Every route defined in the spec goes through OpenAPI validation (params, body, security).
 	r.Group(func(g chi.Router) {
+		g.Use(csrfCheck)
 		g.Use(OapiRequestValidator(swagger))
 		// We now register our handler for the interface
 		endpoint.HandlerFromMux(handler, g)

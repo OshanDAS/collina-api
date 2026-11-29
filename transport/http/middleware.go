@@ -26,7 +26,7 @@ func requestContext(next http.Handler) http.Handler {
 		l := logger.Base().With(
 			logger.SetString("requestId", reqID),
 			logger.SetString("requestMethod", r.Method),
-			logger.SetString("requestPath", r.URL.Path))
+			logger.SetString("requestPath", redactPath(r.URL.Path)))
 
 		// the logger is associated with the request context here, so that it may be retrieved in subsequent `http.Handlers`
 		next.ServeHTTP(w, r.WithContext(logger.With(ctx, l)))

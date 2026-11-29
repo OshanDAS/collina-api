@@ -13,7 +13,7 @@ Sources: *Collina – Software Requirements Specification* (SRS) and *Collina �
 | Architecture | Same layering as order manager: `cmd → internal/bootstrap → transport/http → usecases → repositories` | – |
 | API style | Spec-first. The OpenAPI file in `docs/` → `oapi-codegen` generates chi server interface, types and embedded spec; kin-openapi validates every request | – |
 | Shared lib | Rebuild the needed parts of `grow-common-go-util` **in-repo** under `pkg/` with the same call style (`response.ProcessResponse`, `error_handler.NewNotFoundError`, `logger.From(ctx)` …) | – |
-| Database | **MySQL 8.4 through upper/db v4 (mysql adapter)**, same as the reference, with `domain/` structs and one repository per table under `repositories/mysql/` | Yes (TD = PostgreSQL + sqlc + pgx) |
+| Database | **MySQL 9.7 LTS through upper/db v4 (mysql adapter)**. LTS, not an Innovation release, in every environment (decided 23 Nov), same as the reference, with `domain/` structs and one repository per table under `repositories/mysql/` | Yes (TD = PostgreSQL + sqlc + pgx) |
 | Foreign keys | **No FK constraints.** Relationships are plain `*_id` columns (indexed where queried); usecases check references and do cascade / set-null / restrict inside transactions | Yes (TD implies FKs) |
 | Scope | **Launch (phase 1) only.** Later-phase features are not started | – |
 | IDs | **UUID primary key only** (`id CHAR(36) DEFAULT (UUID())`), used in URLs and responses | – |
@@ -23,6 +23,7 @@ Sources: *Collina – Software Requirements Specification* (SRS) and *Collina �
 | Config | `config/*.yaml` with **non-secret defaults only**; every key can be overridden by env; secrets come only from env; `.env.example` lists all of them | – |
 | Team APIs | **Launch minimum**: auth plus invite-accept only; staff are created by CLI (`seed invite`). Members/invites/roles routes come later | – |
 | SEO / redirects admin | **Later**. Launch has the `redirects` table, the migration import and the public lookup route only | – |
+| Image storage | **Cloudflare R2** in staging/production; a local `./uploads` folder in dev. Code uses a small `Storage` interface with `local` and `r2` implementations, chosen by config (decided 23 Nov; built in M3) | – |
 | Local dev | **No Docker for now**: `go run ./cmd/main.go` against local MySQL and Redis (Homebrew); manual testing with Bruno/Postman. Dockerfile and compose come before staging | – |
 
 ---
@@ -43,7 +44,7 @@ collina-api/
 │  ├─ database.yaml                # host, port, db, pool sizes (no password)
 │  ├─ redis.yaml
 │  ├─ logger.yaml
-│  ├─ mail.yaml                    # provider (resend|smtp), sender name/address (no API key)
+│  ├─ mail.yaml                    # provider (smtp = Brevo relay), host/port (credentials and sender in env)
 │  ├─ storage.yaml                 # R2/MinIO endpoint, bucket, CDN base URL (no keys)
 │  └─ security.yaml                # cookie name, session TTLs, rate limits, token TTLs
 ├─ pkg/                            # in-repo replacement for grow-common-go-util
@@ -60,7 +61,7 @@ collina-api/
 │  ├─ apptime/                     # UTC storage, Asia/Colombo display helpers
 │  ├─ password/                    # Argon2id hash/verify + strength rules (FR-AUTH-05)
 │  ├─ token/                       # 32-byte random tokens + SHA-256 hashing
-│  ├─ mailer/                      # Resend API client; SMTP (Mailpit) for local
+│  ├─ mailer/                      # SMTP (Brevo relay, all environments); Resend API as an alternative
 │  ├─ storage/                     # S3-compatible client (R2 prod, MinIO local)
 │  ├─ queue/                       # asynq client/server wrapper
 │  ├─ imaging/                     # govips: WebP variants 320/640/1024/1600
@@ -108,7 +109,7 @@ collina-api/
 ├─ tools/migrate-wp/               # WordPress export → import (FR-MIG-01..06), run as `seed import-wp`
 ├─ generate-code.sh                # pinned oapi-codegen; no per-developer paths
 ├─ Dockerfile                      # multi-stage, distroless, libvips
-├─ docker-compose.yaml             # local: postgres, redis, minio, mailpit (+ api, worker)
+├─ docker-compose.yaml             # local: mysql, redis (+ api, worker); email goes to Brevo, images to ./uploads
 ├─ .env.example  .gitignore  README.md  CLAUDE.md
 ├─ release-note/
 └─ .github/workflows/ci.yaml       # gofmt, go vet, staticcheck, tests, docker build
@@ -147,7 +148,7 @@ Schema errors → 400 (validator). Business validation → 422 with `fields`. Au
 
 ## 3. Database (Launch tables only)
 
-MySQL 8.4, InnoDB, `utf8mb4` / `utf8mb4_0900_ai_ci` (case-insensitive, so emails and slugs compare without `citext`). All tables use `id CHAR(36) PK DEFAULT (UUID())` and `created_at`/`updated_at DATETIME(3)` stored in UTC (the connection forces `time_zone='+00:00'`). Names are snake_case and plural.
+MySQL 9.7 LTS, InnoDB, `utf8mb4` / `utf8mb4_0900_ai_ci` (case-insensitive, so emails and slugs compare without `citext`). All tables use `id CHAR(36) PK DEFAULT (UUID())` and `created_at`/`updated_at DATETIME(3)` stored in UTC (the connection forces `time_zone='+00:00'`). Names are snake_case and plural.
 
 | Migration | Tables |
 |---|---|
@@ -242,7 +243,7 @@ Today is 22 Nov. The demo is 1 Dec and go-live is 31 Dec.
 
 | # | Milestone | Contents | Target |
 |---|---|---|---|
-| M1 | Foundation | repo, `pkg/*`, config, bootstrap with subcommands, docker-compose (MySQL 8.4, Redis, MinIO, Mailpit), migrations 0001–0005, OpenAPI skeleton + codegen, health route, CI | 23–24 Nov |
+| M1 | Foundation | repo, `pkg/*`, config, bootstrap with subcommands, docker-compose (MySQL 9.7 LTS, Redis), migrations 0001–0005, OpenAPI skeleton + codegen, health route, CI | 23–24 Nov |
 | M2 | Access | sessions, login/logout/me, lockout, forgot/reset, invite accept, token check, `seed superadmin` / `seed invite`, permission middleware, worker + email templates | 25–26 Nov |
 | M3 | Catalogue admin | categories, brands, badges, image pipeline, products CRUD/bulk/duplicate/archive | 27–29 Nov |
 | M4 | Public + enquiry submit | all `/public` routes, Redis cache, Turnstile, enquiry/contact POST, alert + acknowledgement emails | 29–30 Nov → **demo 1 Dec** |
@@ -259,6 +260,6 @@ The timeline is tight. M1–M4 before the demo is achievable only if the fronten
 1. ~~GitHub org/user~~ Resolved: module path is `github.com/OshanDAS/collina-api`.
 2. ~~Response envelope~~ Resolved: Oshan tells the frontend devs; the README documents the envelope (the spec does not).
 3. ~~Category page content~~ Resolved: stored in `categories.page_content` JSON, filled by the sample fixtures now and by real content later. Whether the admin can edit the richer sections at launch is still a client/Eran question; the backend supports it either way.
-4. ~~Email provider~~ Resolved: Resend (Mailpit locally).
+4. ~~Email provider~~ Resolved (23 Nov): **Brevo SMTP relay in every environment** (local, staging, production), so dev and prod use the same service. Until the client's domain is verified in Brevo the sender is one verified address; then it becomes `no-reply@<client-domain>` (config only). The Resend provider stays in the code as an alternative.
 5. ~~OpenAPI format~~ Resolved: JSON, as in the reference.
 6. ~~Pinned tools~~ Resolved: latest stable oapi-codegen v2 and kin-openapi, pinned in `go.mod` / `generate-code.sh` once chosen (verify the pair builds together in M1).

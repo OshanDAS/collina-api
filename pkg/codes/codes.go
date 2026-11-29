@@ -23,4 +23,9 @@ const (
 	TooManyRequests  = "TOO_MANY_REQUESTS"
 	InternalError    = "INTERNAL_ERROR"
 	ServiceDegraded  = "SERVICE_DEGRADED"
+
+	// Auth (M2).
+	InvalidCredentials = "INVALID_CREDENTIALS" // wrong email or password, or the account can't sign in
+	LinkExpired        = "LINK_EXPIRED"        // invite/reset link invalid, used or expired (FR-AUTH-07)
+	CSRFFailed         = "CSRF_FAILED"         // state-changing admin request without the CSRF header
 )

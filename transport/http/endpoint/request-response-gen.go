@@ -5,6 +5,8 @@ package endpoint
 
 import (
 	"time"
+
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 // Defines values for DependencyStatus.
@@ -43,8 +45,165 @@ func (e HealthResultStatus) Valid() bool {
 	}
 }
 
+// Defines values for MemberRole.
+const (
+	Admin      MemberRole = "admin"
+	Editor     MemberRole = "editor"
+	Sales      MemberRole = "sales"
+	SuperAdmin MemberRole = "super_admin"
+)
+
+// Valid indicates whether the value is a known member of the MemberRole enum.
+func (e MemberRole) Valid() bool {
+	switch e {
+	case Admin:
+		return true
+	case Editor:
+		return true
+	case Sales:
+		return true
+	case SuperAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MemberStatus.
+const (
+	Active    MemberStatus = "active"
+	Invited   MemberStatus = "invited"
+	Suspended MemberStatus = "suspended"
+)
+
+// Valid indicates whether the value is a known member of the MemberStatus enum.
+func (e MemberStatus) Valid() bool {
+	switch e {
+	case Active:
+		return true
+	case Invited:
+		return true
+	case Suspended:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TokenPurpose.
+const (
+	Invite TokenPurpose = "invite"
+	Reset  TokenPurpose = "reset"
+)
+
+// Valid indicates whether the value is a known member of the TokenPurpose enum.
+func (e TokenPurpose) Valid() bool {
+	switch e {
+	case Invite:
+		return true
+	case Reset:
+		return true
+	default:
+		return false
+	}
+}
+
+// AcceptInviteRequest defines model for AcceptInviteRequest.
+type AcceptInviteRequest struct {
+	Name string `json:"name"`
+
+	// Password At least 8 characters with upper- and lowercase letters, a number and a symbol (FR-AUTH-05)
+	Password string `json:"password"`
+}
+
+// AuthMember defines model for AuthMember.
+type AuthMember struct {
+	// Email Example: jane@collina.lk
+	Email string             `json:"email"`
+	Id    openapi_types.UUID `json:"id"`
+
+	// Name Example: Jane Perera
+	Name string `json:"name"`
+
+	// Permissions Example: ["catalogue.view","catalogue.edit"]
+	Permissions []string     `json:"permissions"`
+	Role        MemberRole   `json:"role"`
+	Status      MemberStatus `json:"status"`
+}
+
+// AuthMemberResponse defines model for AuthMemberResponse.
+type AuthMemberResponse struct {
+	// Code Example: OK
+	Code       string     `json:"code"`
+	Data       AuthMember `json:"data"`
+	Message    string     `json:"message"`
+	RequestId  string     `json:"requestId"`
+	ResourceId *string    `json:"resourceId,omitempty"`
+}
+
 // DependencyStatus defines model for DependencyStatus.
 type DependencyStatus string
+
+// ErrorResponse Envelope returned for every error.
+type ErrorResponse struct {
+	// Code Example: VALIDATION_FAILED
+	Code string         `json:"code"`
+	Data map[string]any `json:"data"`
+
+	// Debug Internal detail; only in non-production debug mode
+	Debug *map[string]any `json:"debug,omitempty"`
+
+	// Fields Per-field validation messages (422 only)
+	//
+	// Example: {"email":"Enter a valid email address"}
+	Fields *map[string]string `json:"fields,omitempty"`
+
+	// Message Example: Please check the highlighted fields
+	Message   string `json:"message"`
+	RequestId string `json:"requestId"`
+}
+
+// ExecutionStatusResponse defines model for ExecutionStatusResponse.
+type ExecutionStatusResponse struct {
+	// Code Example: OK
+	Code       string                `json:"code"`
+	Data       ExecutionStatusResult `json:"data"`
+	Message    string                `json:"message"`
+	RequestId  string                `json:"requestId"`
+	ResourceId *string               `json:"resourceId,omitempty"`
+}
+
+// ExecutionStatusResult defines model for ExecutionStatusResult.
+type ExecutionStatusResult struct {
+	Result bool `json:"result"`
+}
+
+// ForgotPasswordRequest defines model for ForgotPasswordRequest.
+type ForgotPasswordRequest struct {
+	// Email Email address (checked by the API; an invalid one returns 422 with fields.email)
+	//
+	// Example: jane@collina.lk
+	Email string `json:"email"`
+}
+
+// ForgotPasswordResponse defines model for ForgotPasswordResponse.
+type ForgotPasswordResponse struct {
+	// Code Example: OK
+	Code       string               `json:"code"`
+	Data       ForgotPasswordResult `json:"data"`
+	Message    string               `json:"message"`
+	RequestId  string               `json:"requestId"`
+	ResourceId *string              `json:"resourceId,omitempty"`
+}
+
+// ForgotPasswordResult defines model for ForgotPasswordResult.
+type ForgotPasswordResult struct {
+	// MaskedEmail Example: j***@collina.lk
+	MaskedEmail string `json:"maskedEmail"`
+
+	// ResendAfterSeconds Example: 60
+	ResendAfterSeconds int `json:"resendAfterSeconds"`
+}
 
 // HealthResponse defines model for HealthResponse.
 type HealthResponse struct {
@@ -78,3 +237,84 @@ type HealthResult struct {
 
 // HealthResultStatus defines model for HealthResult.Status.
 type HealthResultStatus string
+
+// InviteDetails defines model for InviteDetails.
+type InviteDetails struct {
+	Email     string    `json:"email"`
+	ExpiresAt time.Time `json:"expiresAt"`
+
+	// InvitedBy Name of the member who sent the invitation
+	InvitedBy *string    `json:"invitedBy"`
+	Name      string     `json:"name"`
+	Role      MemberRole `json:"role"`
+}
+
+// InviteDetailsResponse defines model for InviteDetailsResponse.
+type InviteDetailsResponse struct {
+	// Code Example: OK
+	Code       string        `json:"code"`
+	Data       InviteDetails `json:"data"`
+	Message    string        `json:"message"`
+	RequestId  string        `json:"requestId"`
+	ResourceId *string       `json:"resourceId,omitempty"`
+}
+
+// LoginRequest defines model for LoginRequest.
+type LoginRequest struct {
+	// Email Email address (checked by the API; an invalid one returns 422 with fields.email)
+	//
+	// Example: jane@collina.lk
+	Email    string `json:"email"`
+	Password string `json:"password"`
+
+	// Remember Keep me signed in for 30 days instead of 12 hours
+	Remember *bool `json:"remember,omitempty"`
+}
+
+// MemberRole defines model for MemberRole.
+type MemberRole string
+
+// MemberStatus defines model for MemberStatus.
+type MemberStatus string
+
+// ResetPasswordRequest defines model for ResetPasswordRequest.
+type ResetPasswordRequest struct {
+	// Password At least 8 characters with upper- and lowercase letters, a number and a symbol (FR-AUTH-05)
+	Password            string `json:"password"`
+	SignOutOtherDevices *bool  `json:"signOutOtherDevices,omitempty"`
+	Token               string `json:"token"`
+}
+
+// TokenCheckResponse defines model for TokenCheckResponse.
+type TokenCheckResponse struct {
+	// Code Example: OK
+	Code       string           `json:"code"`
+	Data       TokenCheckResult `json:"data"`
+	Message    string           `json:"message"`
+	RequestId  string           `json:"requestId"`
+	ResourceId *string          `json:"resourceId,omitempty"`
+}
+
+// TokenCheckResult defines model for TokenCheckResult.
+type TokenCheckResult struct {
+	ExpiresAt time.Time `json:"expiresAt"`
+
+	// MaskedEmail Example: j***@collina.lk
+	MaskedEmail string       `json:"maskedEmail"`
+	Purpose     TokenPurpose `json:"purpose"`
+}
+
+// TokenPurpose defines model for TokenPurpose.
+type TokenPurpose string
+
+// AdminForgotPasswordJSONRequestBody defines body for AdminForgotPassword for application/json ContentType.
+type AdminForgotPasswordJSONRequestBody = ForgotPasswordRequest
+
+// AdminAcceptInviteJSONRequestBody defines body for AdminAcceptInvite for application/json ContentType.
+type AdminAcceptInviteJSONRequestBody = AcceptInviteRequest
+
+// AdminLoginJSONRequestBody defines body for AdminLogin for application/json ContentType.
+type AdminLoginJSONRequestBody = LoginRequest
+
+// AdminResetPasswordJSONRequestBody defines body for AdminResetPassword for application/json ContentType.
+type AdminResetPasswordJSONRequestBody = ResetPasswordRequest

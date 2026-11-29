@@ -14,6 +14,7 @@ import (
 	"github.com/OshanDAS/collina-api/pkg/database"
 	"github.com/OshanDAS/collina-api/pkg/logger"
 	"github.com/OshanDAS/collina-api/pkg/monitoring"
+	"github.com/OshanDAS/collina-api/pkg/queue"
 	"github.com/OshanDAS/collina-api/repositories"
 	"github.com/OshanDAS/collina-api/transport/http"
 )
@@ -25,6 +26,10 @@ Usage:
 
 Commands:
   api                     Start the HTTP API (default when no command is given)
+  worker                  Run background jobs (emails); needs Redis
+  seed superadmin         Create the first Super Admin from SEED_ADMIN_* env vars (once)
+  seed invite --name N --email E --role R
+                          Invite a staff member (admin | editor | sales)
   migrate up              Apply all pending database migrations
   migrate down [n]        Roll back the last n migrations (default 1)
   migrate version         Print the current migration version
@@ -46,6 +51,10 @@ func Run(args []string) int {
 		return 0
 	case "api":
 		return runAPI()
+	case "worker":
+		return runWorker()
+	case "seed":
+		return runSeed(args)
 	case "migrate":
 		return runMigrate(args)
 	default:
@@ -83,6 +92,10 @@ func runAPI() int {
 		l.Warn("Redis is not reachable; continuing without it", logger.SetError(err))
 	}
 	defer cache.Close()
+
+	// Background job queue (emails). Jobs are run by the `worker` command.
+	queue.Init(appConfig.AppConfig.Redis)
+	defer queue.Close()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

@@ -1,0 +1,16 @@
+# Outgoing email (TD §8). Every environment (local, staging, production) sends through the same
+# service: the Brevo SMTP relay. Only the credentials and the sender differ, and they live in env.
+#
+# Set in .env / the server environment (never here):
+#   COLLINA_SMTP_USER          Brevo SMTP login, e.g. xxxx@smtp-brevo.com
+#   COLLINA_SMTP_PASSWORD      Brevo SMTP key
+#   COLLINA_MAIL_FROM_ADDRESS  a sender verified in Brevo. Until the client's domain is verified this is
+#                              a single verified address; afterwards no-reply@<client-domain>.
+provider: smtp                 # smtp (Brevo relay) | resend (kept as an option; needs COLLINA_RESEND_API_KEY)
+from_name: Collina
+from_address: ""               # required: set COLLINA_MAIL_FROM_ADDRESS
+reply_to: ""                   # FR-SET-05 later moves this to Settings
+
+smtp_host: smtp-relay.brevo.com
+smtp_port: 587                 # STARTTLS
+smtp_user: ""                  # set COLLINA_SMTP_USER

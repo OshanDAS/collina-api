@@ -5,6 +5,7 @@ package error_handler
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/OshanDAS/collina-api/pkg/codes"
 )
@@ -16,6 +17,8 @@ type AppError struct {
 	Message string            // client-safe message
 	Detail  string            // internal detail; logged, never sent to the client
 	Fields  map[string]string // per-field validation messages (422)
+
+	RetryAfter time.Duration // 429 only: sent as the Retry-After header
 }
 
 func (e *AppError) Error() string {
@@ -58,6 +61,11 @@ func NewAuthenticationError(message, detail string) *AppError {
 	return newError(http.StatusUnauthorized, message, codes.Unauthorized, detail)
 }
 
+// NewAuthenticationErrorCode — 401 with a specific code, e.g. INVALID_CREDENTIALS on a failed login.
+func NewAuthenticationErrorCode(message, code, detail string) *AppError {
+	return newError(http.StatusUnauthorized, message, orDefault(code, codes.Unauthorized), detail)
+}
+
 // NewForbiddenError — 403, signed in but the role lacks permission.
 func NewForbiddenError(message, detail string) *AppError {
 	return newError(http.StatusForbidden, message, codes.Forbidden, detail)
@@ -76,6 +84,13 @@ func NewConflictError(message, code, detail string) *AppError {
 // NewTooManyRequestsError — 429, rate limit or login lockout.
 func NewTooManyRequestsError(message, detail string) *AppError {
 	return newError(http.StatusTooManyRequests, message, codes.TooManyRequests, detail)
+}
+
+// NewTooManyRequestsErrorRetry — 429 with a Retry-After header telling the client how long to wait.
+func NewTooManyRequestsErrorRetry(message string, retryAfter time.Duration, detail string) *AppError {
+	e := newError(http.StatusTooManyRequests, message, codes.TooManyRequests, detail)
+	e.RetryAfter = retryAfter
+	return e
 }
 
 // NewInternalError — 500. The message shown to clients is always generic.

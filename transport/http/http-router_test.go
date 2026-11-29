@@ -2,8 +2,10 @@ package http
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	appConfig "github.com/OshanDAS/collina-api/config"
@@ -14,6 +16,9 @@ import (
 func newTestRouter(t *testing.T) http.Handler {
 	t.Helper()
 	appConfig.AppConfig.Service.AdminURL = "http://admin.test"
+	appConfig.AppConfig.Security.CookieName = "__Host-collina_session"
+	appConfig.AppConfig.Security.CookieSecure = true
+	appConfig.AppConfig.Security.CSRFHeader = "X-CSRF-Token"
 	h, err := NewRouter()
 	if err != nil {
 		t.Fatal(err)
@@ -23,19 +28,31 @@ func newTestRouter(t *testing.T) http.Handler {
 
 func do(t *testing.T, h http.Handler, method, path string, headers map[string]string) (*httptest.ResponseRecorder, response.Response) {
 	t.Helper()
-	req := httptest.NewRequest(method, path, nil)
+	return doBody(t, h, method, path, headers, "")
+}
+
+func doBody(t *testing.T, h http.Handler, method, path string, headers map[string]string, body string) (*httptest.ResponseRecorder, response.Response) {
+	t.Helper()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	req := httptest.NewRequest(method, path, reader)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	var body response.Response
+	var res response.Response
 	if rec.Body.Len() > 0 {
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
 			t.Fatalf("response is not the JSON envelope: %v (%s)", err, rec.Body.String())
 		}
 	}
-	return rec, body
+	return rec, res
 }
 
 func TestUnknownRouteReturns404Envelope(t *testing.T) {

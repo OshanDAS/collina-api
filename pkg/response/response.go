@@ -8,7 +8,9 @@ package response
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/OshanDAS/collina-api/pkg/codes"
@@ -79,6 +81,9 @@ func HandleError(ctx context.Context, err error, w http.ResponseWriter) {
 		Message:   appErr.Message,
 		RequestId: request.GetRequestID(ctx),
 		Fields:    appErr.Fields,
+	}
+	if appErr.RetryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(appErr.RetryAfter.Seconds()))))
 	}
 	if config.LogConf.Level == "debug" && !config.IsProduction() && appErr.Detail != "" {
 		res.Debug = map[string]interface{}{"error": appErr.Detail}

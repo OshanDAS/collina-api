@@ -3,21 +3,35 @@
   "info": {
     "title": "Collina API",
     "version": "1.0.0",
-    "description": "Backend for the Collina public website and admin panel. Public routes live under /v1/public (no auth), admin routes under /v1/admin (session cookie + role permission). Every admin operation declares the permission it needs in `x-permission`."
+    "description": "Backend for the Collina public website and admin panel. Public routes live under /v1/public (no auth), admin routes under /v1/admin (session cookie + role permission). Every admin operation that needs more than a signed-in member declares the permission in `x-permission`.\n\n**CSRF:** every POST/PUT/PATCH/DELETE under /v1/admin (including login) must send the header `X-CSRF-Token` with any non-empty value (e.g. `1`). Requests without it get 403 `CSRF_FAILED`.\n\n**Session cookie:** login, accept-invite and reset-password set an HttpOnly session cookie. Browsers must call the API with `credentials: 'include'` (fetch) / `withCredentials: true` (Axios).\n\n**Emailed links** point to the admin panel: `{adminUrl}/invite/{token}` and `{adminUrl}/reset-password/{token}`."
   },
   "servers": [
-    { "url": "http://localhost:8080", "description": "Local" }
+    {
+      "url": "http://localhost:8080",
+      "description": "Local"
+    }
   ],
   "tags": [
-    { "name": "System", "description": "Health and service status" }
+    {
+      "name": "System",
+      "description": "Health and service status"
+    },
+    {
+      "name": "Auth",
+      "description": "Admin sign-in, sessions, password reset and invitation links (SRS §5)"
+    }
   ],
   "security": [
-    { "session": [] }
+    {
+      "session": []
+    }
   ],
   "paths": {
     "/health": {
       "get": {
-        "tags": ["System"],
+        "tags": [
+          "System"
+        ],
         "operationId": "GetHealth",
         "summary": "Service health",
         "description": "Reports whether the API, MySQL and Redis are reachable. Returns 200 when everything is up and 503 when a dependency is down. Used by uptime monitoring.",
@@ -25,11 +39,561 @@
         "responses": {
           "200": {
             "description": "All dependencies are up",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HealthResponse" } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
           },
           "503": {
             "description": "At least one dependency is down",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HealthResponse" } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/auth/login": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "AdminLogin",
+        "summary": "Sign in",
+        "description": "FR-AUTH-01/02. Checks the email and password, creates a session and sets the session cookie. After 5 failed attempts for one email, that email is blocked for 15 minutes (429). Wrong email and wrong password give the same 401, so the response doesn't reveal whether an account exists.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The session cookie (HttpOnly, Secure, SameSite=Lax, Path=/).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMemberResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request doesn't match the spec, or the body isn't valid JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Wrong email or password, or the account can't sign in (INVALID_CREDENTIALS)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing X-CSRF-Token header (CSRF_FAILED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts; try again later. `Retry-After` header gives the seconds to wait",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/auth/logout": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "AdminLogout",
+        "summary": "Sign out",
+        "description": "Deletes the current session and clears the cookie.",
+        "responses": {
+          "200": {
+            "description": "Signed out",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The session cookie (HttpOnly, Secure, SameSite=Lax, Path=/).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing X-CSRF-Token header (CSRF_FAILED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/auth/me": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "AdminGetMe",
+        "summary": "Current member",
+        "description": "The signed-in member and their permissions. The admin uses `permissions` to hide menu items and buttons; the API still checks every request (NFR-06).",
+        "responses": {
+          "200": {
+            "description": "The signed-in member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMemberResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/auth/forgot": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "AdminForgotPassword",
+        "summary": "Request a password reset link",
+        "description": "FR-AUTH-03. Always answers the same way. If an active account exists, a reset link (valid 1 hour) is emailed. `resendAfterSeconds` drives the resend timer; asking again sooner returns 429.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPasswordRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Request accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForgotPasswordResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request doesn't match the spec, or the body isn't valid JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing X-CSRF-Token header (CSRF_FAILED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A business rule failed; see `fields` (e.g. weak password)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts; try again later. `Retry-After` header gives the seconds to wait",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/auth/reset": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "AdminResetPassword",
+        "summary": "Set a new password from a reset link",
+        "description": "FR-AUTH-04/05/06. Sets the new password, uses up the link and signs the member in on this device. With `signOutOtherDevices` (default true) every other session is ended.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password changed and signed in",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The session cookie (HttpOnly, Secure, SameSite=Lax, Path=/).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMemberResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request doesn't match the spec, or the body isn't valid JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing X-CSRF-Token header (CSRF_FAILED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link is invalid, used or expired (LINK_EXPIRED). Show the Link Expired screen (FR-AUTH-07)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A business rule failed; see `fields` (e.g. weak password)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts; try again later. `Retry-After` header gives the seconds to wait",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/auth/token/{token}": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "AdminCheckToken",
+        "summary": "Check an emailed link",
+        "description": "Used when the Reset Password screen opens: tells whether the link still works (FR-AUTH-07).",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "The token from the emailed link",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link is valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenCheckResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link is invalid, used or expired (LINK_EXPIRED). Show the Link Expired screen (FR-AUTH-07)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts; try again later. `Retry-After` header gives the seconds to wait",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/auth/invite/{token}": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "AdminGetInvite",
+        "summary": "Invitation details",
+        "description": "FR-TEAM-03. Shows who invited the member, their role and email for the Accept Invitation screen.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "The token from the emailed link",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The invitation is valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteDetailsResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link is invalid, used or expired (LINK_EXPIRED). Show the Link Expired screen (FR-AUTH-07)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts; try again later. `Retry-After` header gives the seconds to wait",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "AdminAcceptInvite",
+        "summary": "Accept an invitation",
+        "description": "FR-TEAM-03. The member confirms their name and sets a password; the account becomes active and they are signed in. The email can't be changed.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "The token from the emailed link",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInviteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Account activated and signed in",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The session cookie (HttpOnly, Secure, SameSite=Lax, Path=/).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMemberResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request doesn't match the spec, or the body isn't valid JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing X-CSRF-Token header (CSRF_FAILED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link is invalid, used or expired (LINK_EXPIRED). Show the Link Expired screen (FR-AUTH-07)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A business rule failed; see `fields` (e.g. weak password)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts; try again later. `Retry-After` header gives the seconds to wait",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -41,66 +605,493 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "__Host-collina_session",
-        "description": "Opaque session token set by POST /v1/admin/auth/login. HttpOnly, Secure, SameSite=Lax."
+        "description": "Opaque session token set by login, accept-invite and reset-password. HttpOnly, Secure, SameSite=Lax. The name is `__Host-collina_session` by default (configurable for local tools)."
       }
     },
     "schemas": {
       "ErrorResponse": {
         "type": "object",
         "description": "Envelope returned for every error.",
-        "required": ["data", "code", "message", "requestId"],
+        "required": [
+          "data",
+          "code",
+          "message",
+          "requestId"
+        ],
         "properties": {
-          "data": { "type": "object" },
-          "code": { "type": "string", "example": "VALIDATION_FAILED" },
-          "message": { "type": "string", "example": "Please check the highlighted fields" },
-          "requestId": { "type": "string" },
+          "data": {
+            "type": "object"
+          },
+          "code": {
+            "type": "string",
+            "example": "VALIDATION_FAILED"
+          },
+          "message": {
+            "type": "string",
+            "example": "Please check the highlighted fields"
+          },
+          "requestId": {
+            "type": "string"
+          },
           "fields": {
             "type": "object",
-            "additionalProperties": { "type": "string" },
+            "additionalProperties": {
+              "type": "string"
+            },
             "description": "Per-field validation messages (422 only)",
-            "example": { "email": "Enter a valid email address" }
+            "example": {
+              "email": "Enter a valid email address"
+            }
           },
-          "debug": { "type": "object", "description": "Internal detail; only in non-production debug mode" }
+          "debug": {
+            "type": "object",
+            "description": "Internal detail; only in non-production debug mode"
+          }
         }
       },
       "ExecutionStatusResult": {
         "type": "object",
-        "required": ["result"],
+        "required": [
+          "result"
+        ],
         "properties": {
-          "result": { "type": "boolean" }
+          "result": {
+            "type": "boolean"
+          }
         }
       },
       "DependencyStatus": {
         "type": "string",
-        "enum": ["up", "down"]
+        "enum": [
+          "up",
+          "down"
+        ]
       },
       "HealthResult": {
         "type": "object",
-        "required": ["status", "service", "version", "mode", "time", "checks"],
+        "required": [
+          "status",
+          "service",
+          "version",
+          "mode",
+          "time",
+          "checks"
+        ],
         "properties": {
-          "status": { "type": "string", "enum": ["ok", "degraded"] },
-          "service": { "type": "string", "example": "collina-api" },
-          "version": { "type": "string", "example": "1.0.0" },
-          "mode": { "type": "string", "example": "local" },
-          "time": { "type": "string", "format": "date-time" },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degraded"
+            ]
+          },
+          "service": {
+            "type": "string",
+            "example": "collina-api"
+          },
+          "version": {
+            "type": "string",
+            "example": "1.0.0"
+          },
+          "mode": {
+            "type": "string",
+            "example": "local"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          },
           "checks": {
             "type": "object",
-            "required": ["database", "redis"],
+            "required": [
+              "database",
+              "redis"
+            ],
             "properties": {
-              "database": { "$ref": "#/components/schemas/DependencyStatus" },
-              "redis": { "$ref": "#/components/schemas/DependencyStatus" }
+              "database": {
+                "$ref": "#/components/schemas/DependencyStatus"
+              },
+              "redis": {
+                "$ref": "#/components/schemas/DependencyStatus"
+              }
             }
           }
         }
       },
       "HealthResponse": {
         "type": "object",
-        "required": ["data", "code", "message", "requestId"],
+        "required": [
+          "data",
+          "code",
+          "message",
+          "requestId"
+        ],
         "properties": {
-          "data": { "$ref": "#/components/schemas/HealthResult" },
-          "code": { "type": "string", "example": "OK" },
-          "message": { "type": "string", "example": "I'm healthy" },
-          "requestId": { "type": "string" }
+          "data": {
+            "$ref": "#/components/schemas/HealthResult"
+          },
+          "code": {
+            "type": "string",
+            "example": "OK"
+          },
+          "message": {
+            "type": "string",
+            "example": "I'm healthy"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        }
+      },
+      "MemberRole": {
+        "type": "string",
+        "enum": [
+          "super_admin",
+          "admin",
+          "editor",
+          "sales"
+        ]
+      },
+      "MemberStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "invited",
+          "suspended"
+        ]
+      },
+      "AuthMember": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email",
+          "role",
+          "status",
+          "permissions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "example": "Jane Perera"
+          },
+          "email": {
+            "type": "string",
+            "example": "jane@collina.lk"
+          },
+          "role": {
+            "$ref": "#/components/schemas/MemberRole"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MemberStatus"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "catalogue.view",
+              "catalogue.edit"
+            ]
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "example": "jane@collina.lk",
+            "description": "Email address (checked by the API; an invalid one returns 422 with fields.email)"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "remember": {
+            "type": "boolean",
+            "default": false,
+            "description": "Keep me signed in for 30 days instead of 12 hours"
+          }
+        }
+      },
+      "ForgotPasswordRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "example": "jane@collina.lk",
+            "description": "Email address (checked by the API; an invalid one returns 422 with fields.email)"
+          }
+        }
+      },
+      "ForgotPasswordResult": {
+        "type": "object",
+        "required": [
+          "maskedEmail",
+          "resendAfterSeconds"
+        ],
+        "properties": {
+          "maskedEmail": {
+            "type": "string",
+            "example": "j***@collina.lk"
+          },
+          "resendAfterSeconds": {
+            "type": "integer",
+            "example": 60
+          }
+        }
+      },
+      "ResetPasswordRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "token",
+          "password"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "At least 8 characters with upper- and lowercase letters, a number and a symbol (FR-AUTH-05)"
+          },
+          "signOutOtherDevices": {
+            "type": "boolean",
+            "default": true
+          }
+        }
+      },
+      "TokenPurpose": {
+        "type": "string",
+        "enum": [
+          "invite",
+          "reset"
+        ]
+      },
+      "TokenCheckResult": {
+        "type": "object",
+        "required": [
+          "purpose",
+          "maskedEmail",
+          "expiresAt"
+        ],
+        "properties": {
+          "purpose": {
+            "$ref": "#/components/schemas/TokenPurpose"
+          },
+          "maskedEmail": {
+            "type": "string",
+            "example": "j***@collina.lk"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "InviteDetails": {
+        "type": "object",
+        "required": [
+          "email",
+          "name",
+          "role",
+          "expiresAt"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/MemberRole"
+          },
+          "invitedBy": {
+            "type": "string",
+            "nullable": true,
+            "description": "Name of the member who sent the invitation"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AcceptInviteRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "password"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "At least 8 characters with upper- and lowercase letters, a number and a symbol (FR-AUTH-05)"
+          }
+        }
+      },
+      "AuthMemberResponse": {
+        "type": "object",
+        "required": [
+          "data",
+          "code",
+          "message",
+          "requestId"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AuthMember"
+          },
+          "code": {
+            "type": "string",
+            "example": "OK"
+          },
+          "message": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        }
+      },
+      "ExecutionStatusResponse": {
+        "type": "object",
+        "required": [
+          "data",
+          "code",
+          "message",
+          "requestId"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ExecutionStatusResult"
+          },
+          "code": {
+            "type": "string",
+            "example": "OK"
+          },
+          "message": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        }
+      },
+      "ForgotPasswordResponse": {
+        "type": "object",
+        "required": [
+          "data",
+          "code",
+          "message",
+          "requestId"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ForgotPasswordResult"
+          },
+          "code": {
+            "type": "string",
+            "example": "OK"
+          },
+          "message": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        }
+      },
+      "TokenCheckResponse": {
+        "type": "object",
+        "required": [
+          "data",
+          "code",
+          "message",
+          "requestId"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TokenCheckResult"
+          },
+          "code": {
+            "type": "string",
+            "example": "OK"
+          },
+          "message": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        }
+      },
+      "InviteDetailsResponse": {
+        "type": "object",
+        "required": [
+          "data",
+          "code",
+          "message",
+          "requestId"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/InviteDetails"
+          },
+          "code": {
+            "type": "string",
+            "example": "OK"
+          },
+          "message": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
         }
       }
     }

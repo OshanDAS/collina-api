@@ -1,0 +1,8 @@
+{{define "content"}}
+<h1 style="font-family:Fraunces,Georgia,serif;font-size:22px;margin:0 0 16px 0;">You're invited to the Collina admin</h1>
+<p>Hello {{.Name}},</p>
+<p>{{if .InvitedBy}}{{.InvitedBy}} has invited you{{else}}You've been invited{{end}} to join the Collina admin panel as <strong>{{.Role}}</strong>.</p>
+<p>Accept the invitation to choose your password and sign in.</p>
+{{template "button" (button .Link "Accept invitation")}}
+<p>This invitation expires on {{.ExpiresAt}}.</p>
+{{end}}

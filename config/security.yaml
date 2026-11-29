@@ -1,0 +1,41 @@
+# Sessions, emailed links, login lockout and rate limits (TD §6, FR-AUTH-02/06, NFR-07).
+# Durations use Go syntax: 90s, 15m, 12h, 720h.
+
+# Session cookie. The __Host- prefix makes the browser require Secure, path=/ and no Domain.
+# Chrome, Firefox and curl accept Secure cookies on http://localhost, so this works locally.
+# If a tool refuses to keep it over plain http, set COLLINA_COOKIE_NAME=collina_session and
+# COLLINA_COOKIE_SECURE=false in .env (never in production; production forces Secure).
+cookie_name: __Host-collina_session
+cookie_secure: true
+
+session_ttl: 12h            # without "Remember me"; extended while the member is active
+session_remember_ttl: 720h  # 30 days with "Remember me"
+
+invite_ttl: 72h             # FR-AUTH-06
+reset_ttl: 1h               # FR-AUTH-06
+
+# FR-AUTH-02: 5 failed logins for one email → that email is blocked for 15 minutes.
+login_max_failures: 5
+login_lockout: 15m
+# Per-IP limit on login attempts (any email), so one machine can't try many accounts.
+login_ip_max_attempts: 30
+login_ip_window: 15m
+
+# Forgot password: per-email resend timer (shown on the screen) and a per-IP limit.
+forgot_resend_after: 60s
+forgot_ip_max: 10
+forgot_ip_window: 15m
+
+# Reset password / accept invite / token checks, per IP.
+token_ip_max: 20
+token_ip_window: 15m
+
+# Header that carries the visitor IP when the API sits behind a proxy, e.g. CF-Connecting-IP
+# behind Cloudflare. Empty = use the TCP connection address (local, no proxy).
+# Only set it when every request really comes through that proxy, or the IP can be faked.
+client_ip_header: ""
+
+# CSRF: state-changing /v1/admin requests (POST/PUT/PATCH/DELETE) must send this header.
+# Browsers can't add custom headers to cross-site form posts, and a cross-site fetch() with it
+# needs a CORS preflight that only the admin origin passes.
+csrf_header: X-CSRF-Token
